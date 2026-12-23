@@ -1,0 +1,8 @@
+.venv/
+__pycache__/
+.pytest_cache/
+.env
+*.db
+# client data contains customer details: never commit it
+data/
+*.zip
