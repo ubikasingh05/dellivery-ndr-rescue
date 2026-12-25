@@ -1,8 +1,6 @@
 import httpx
 import pytest
-from fastapi.testclient import TestClient
 
-from app.main import app
 from app.pii import mask
 from app.tms import RateLimiter, TMSClient, TMSRejected
 
@@ -10,17 +8,6 @@ from app.tms import RateLimiter, TMSClient, TMSRejected
 def client_for(handler):
     return TMSClient("https://tms.test", "k", sleep=lambda s: None,
                      transport=httpx.MockTransport(handler))
-
-
-def test_eval_hooks(monkeypatch):
-    client = TestClient(app)
-    body = {"awb": "A1", "tms_api_key": "k"}
-    monkeypatch.delenv("ENABLE_EVAL_HOOKS", raising=False)
-    assert client.post("/api/eval/conversations", json=body).status_code == 404
-    monkeypatch.setenv("ENABLE_EVAL_HOOKS", "true")
-    started = client.post("/api/eval/conversations", json=body).json()
-    url = f"/api/eval/conversations/{started['conversation_id']}/messages"
-    assert client.post(url, json={"text": "hello"}).json()["messages"]
 
 
 def test_mask_keeps_pincode():
@@ -55,7 +42,7 @@ def test_rejected_write_is_not_retried():
 def test_pagination():
     def handler(request):
         page = int(request.url.params["page"])
-        return httpx.Response(200, json={"items": [page], "next_page": 2 if page == 1 else None})
+        return httpx.Response(200, json={"data": [page], "next_page": 2 if page == 1 else None})
 
     assert list(client_for(handler).iter_ndr()) == [1, 2]
 

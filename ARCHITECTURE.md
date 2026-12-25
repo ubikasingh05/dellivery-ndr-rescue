@@ -1,9 +1,21 @@
-# Architecture (planned)
+# Architecture
 
-TMS (polling) -> orchestrator -> web chat -> TMS write-back -> ops console
+TMS -> orchestrator -> customer chat -> TMS write-back -> ops console
+
+| File | Role |
+|---|---|
+| app/tms.py | Rate limit, retries, pagination, idempotent writes |
+| app/nlu.py | Message to structured data |
+| app/agent.py | Conversation state and write decisions |
+| app/replies.py | All customer-facing text |
+| app/store.py | SQLite: conversations, timeline, bookings, opt-outs |
+| app/main.py | HTTP API and eval hooks |
 
 ## Decisions
-- The LLM reads the customer's message and returns structured data. Code decides what gets written.
-- Every write carries an Idempotency-Key, so retries are safe. The database will allow one re-attempt per NDR, so a changed slot cannot book a second one.
-- Rate limit is tracked per TMS API key.
-- PII is masked before logs and LLM calls.
+- Messages are parsed by rules, not an LLM: no personal data leaves the server and there is no
+  per-message cost. The limit is unfamiliar wording; unclear messages go to the desk.
+- Replies are fixed templates, so the agent cannot promise a discount or refund.
+- Nothing is written before the customer confirms.
+- Every write carries an Idempotency-Key; the database allows one re-attempt per NDR.
+- If a write's outcome is unknown, the customer is not told it worked; the desk checks.
+- TMS API keys are kept in memory only.

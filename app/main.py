@@ -1,13 +1,19 @@
 import os
+import threading
 import uuid
+from collections import defaultdict
 
 from fastapi import FastAPI, HTTPException
 from pydantic import BaseModel
 
+from app import agent, store
+from app.tms import TMSError, TMSRejected, get_client
+
 app = FastAPI(title="Dellivery NDR Rescue")
 
-# In memory for now; replaced by a database on day 2.
-conversations: dict[str, dict] = {}
+# API keys stay in memory only.
+api_keys: dict[str, str] = {}
+locks: dict[str, threading.Lock] = defaultdict(threading.Lock)
 
 
 class StartRequest(BaseModel):
@@ -24,6 +30,14 @@ def require_eval_hooks() -> None:
         raise HTTPException(status_code=404)
 
 
+def tms_for(api_key):
+    return get_client(os.getenv("TMS_BASE_URL", "https://d2fx6o52qv8n2b.cloudfront.net"), api_key)
+
+
+def as_messages(texts):
+    return [{"text": t} for t in texts]
+
+
 @app.get("/health")
 def health():
     return {"ok": True}
@@ -32,18 +46,28 @@ def health():
 @app.post("/api/eval/conversations")
 def start_conversation(body: StartRequest):
     require_eval_hooks()
+    try:
+        state, texts = agent.start(tms_for(body.tms_api_key), body.awb)
+    except IndexError:
+        raise HTTPException(status_code=404, detail="no NDR for this awb")
+    except TMSRejected as exc:
+        raise HTTPException(status_code=exc.status, detail="TMS rejected the request")
+    except TMSError:
+        raise HTTPException(status_code=503, detail="TMS unavailable")
     conversation_id = str(uuid.uuid4())
-    # The API key is a secret: keep it out of logs and responses.
-    conversations[conversation_id] = {"awb": body.awb, "tms_api_key": body.tms_api_key}
-    # TODO day 2: read the NDR from the TMS and open according to the failure reason.
-    text = f"Hi, we could not deliver your shipment {body.awb}. Can we help?"
-    return {"conversation_id": conversation_id, "messages": [{"text": text}]}
+    api_keys[conversation_id] = body.tms_api_key
+    store.save(conversation_id, state)
+    return {"conversation_id": conversation_id, "messages": as_messages(texts)}
 
 
 @app.post("/api/eval/conversations/{conversation_id}/messages")
 def customer_message(conversation_id: str, body: CustomerMessage):
     require_eval_hooks()
-    if conversation_id not in conversations:
-        raise HTTPException(status_code=404, detail="unknown conversation")
-    # TODO day 2/3: understand the reply, write to the TMS, then answer.
-    return {"messages": [{"text": "Thanks, we have received your message."}]}
+    with locks[conversation_id]:
+        state = store.load(conversation_id)
+        api_key = api_keys.get(conversation_id) or os.getenv("TMS_API_KEY")
+        if state is None or not api_key:
+            raise HTTPException(status_code=404, detail="unknown conversation")
+        texts = agent.reply(tms_for(api_key), state, body.text)
+        store.save(conversation_id, state)
+    return {"messages": as_messages(texts)}

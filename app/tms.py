@@ -91,8 +91,7 @@ class TMSClient:
         page = 1
         while page:
             data = self.list_ndr(status, page)
-            # Assumes the response holds one list of events. Confirm with scripts/probe.py.
-            yield from next(v for v in data.values() if isinstance(v, list))
+            yield from data["data"]
             page = data.get("next_page")
 
     def ndr_for(self, awb):
