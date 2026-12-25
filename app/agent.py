@@ -17,9 +17,19 @@ def allowed_date(day: date) -> bool:
     return 0 <= (day - today()).days <= 3 and day.weekday() != 6
 
 
-def start(tms, awb):
+def now() -> str:
+    return datetime.now(timezone.utc).isoformat()
+
+
+def record(state, sender, text):
+    """Add a message to the conversation and the shipment timeline, with PII masked."""
+    state["messages"].append({"from": sender, "text": mask(text), "at": now()})
+    store.event(state["awb"], f"{sender.upper()}_MESSAGE", mask(text))
+
+
+def start(tms, awb, ndr=None):
     """Return (state, messages). No messages if the customer has opted out."""
-    ndr = tms.ndr_for(awb)["data"][0]
+    ndr = ndr or tms.ndr_for(awb)["data"][0]
     shipment = tms.shipment(awb)
     customer = ndr["customer"]
     lang = customer.get("preferred_language") or "en"
@@ -28,6 +38,8 @@ def start(tms, awb):
         "awb": awb, "ndr_id": ndr["ndr_id"], "reason": ndr["reason_code"], "lang": lang,
         "city": ndr["address"]["city"], "phone_hash": store.phone_hash(customer["phone"]),
         "status": "active", "pending": None, "partial": {}, "misses": 0,
+        "brand": ndr["brand"], "messages": [], "created_at": now(),
+        "outcome": None, "resolved_at": None, "reminded_at": None,
     }
     if shipment.get("opted_out") or store.is_blocked(customer["phone"]):
         state["status"] = "opted_out"
@@ -35,16 +47,16 @@ def start(tms, awb):
         return state, []
     text = say(f"open_{state['reason']}", lang, name=customer["name"].split()[0],
                brand=ndr["brand"], amount=ndr["cod_amount"])
-    store.event(awb, "AGENT_MESSAGE", mask(text))
+    record(state, "agent", text)
     return state, [text]
 
 
 def reply(tms, state, text):
     """Handle one customer message. Changes `state` and returns the replies."""
-    store.event(state["awb"], "CUSTOMER_MESSAGE", mask(text))
+    record(state, "customer", text)
     out = _decide(tms, state, text)
     for message in out:
-        store.event(state["awb"], "AGENT_MESSAGE", mask(message))
+        record(state, "agent", message)
     return out
 
 
@@ -70,7 +82,7 @@ def _decide(tms, state, text):
         except (TMSError, TMSRejected) as exc:
             store.event(state["awb"], "WRITE_FAILED", f"opt-out: {exc}")
         return [say("opted_out", lang)]
-    if state["status"] == "closed":
+    if state["status"] in ("closed", "human"):
         return []
     if found["abuse"]:
         state["status"] = "closed"
@@ -179,5 +191,6 @@ def _write(tms, state):
         # Outcome unknown, so keep the claim and never tell the customer it worked.
         return _handoff(state, f"TMS unreachable during {action}; check the shipment")
     state["status"], state["pending"] = "done", None
+    state["outcome"], state["resolved_at"] = action, now()
     store.event(awb, "OUTCOME_SAVED", action)
     return [say(f"done_{action.split('_')[0]}", state["lang"])]

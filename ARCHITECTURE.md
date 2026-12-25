@@ -9,7 +9,9 @@ TMS -> orchestrator -> customer chat -> TMS write-back -> ops console
 | app/agent.py | Conversation state and write decisions |
 | app/replies.py | All customer-facing text |
 | app/store.py | SQLite: conversations, timeline, bookings, opt-outs |
-| app/main.py | HTTP API and eval hooks |
+| app/service.py | Conversations, takeover, polling, reminders, metrics |
+| app/main.py | HTTP API, eval hooks, ops authentication |
+| app/static/ | Customer chat and ops console |
 
 ## Decisions
 - Messages are parsed by rules, not an LLM: no personal data leaves the server and there is no

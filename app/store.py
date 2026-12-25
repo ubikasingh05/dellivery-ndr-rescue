@@ -31,6 +31,15 @@ def load(cid):
     return json.loads(rows[0][0]) if rows else None
 
 
+def all_conversations():
+    return [(cid, json.loads(s)) for cid, s in _run("SELECT id, state FROM conversations")]
+
+
+def timeline(awb):
+    rows = _run("SELECT at, kind, detail FROM events WHERE awb=? ORDER BY rowid", (awb,))
+    return [{"at": a, "kind": k, "detail": d} for a, k, d in rows]
+
+
 def event(awb, kind, detail=""):
     _run("INSERT INTO events VALUES (?,?,?,?)",
          (awb, datetime.now(timezone.utc).isoformat(), kind, detail))
@@ -54,8 +63,12 @@ def block_phone(phone_hash):
     _run("INSERT OR IGNORE INTO optouts VALUES (?)", (phone_hash,))
 
 
+def is_blocked_hash(value):
+    return bool(_run("SELECT 1 FROM optouts WHERE phone_hash=?", (value,)))
+
+
 def is_blocked(phone):
-    return bool(_run("SELECT 1 FROM optouts WHERE phone_hash=?", (_hash(phone),)))
+    return is_blocked_hash(_hash(phone))
 
 
 phone_hash = _hash

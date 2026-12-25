@@ -1,0 +1,84 @@
+<!doctype html>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>NDR ops console</title>
+<style>
+body{margin:0;font:14px system-ui,sans-serif;background:#f4f5f7;color:#172b4d}
+header{background:#172b4d;color:#fff;padding:12px 16px;display:flex;gap:12px;align-items:center;flex-wrap:wrap}
+header b{flex:1}
+input,select,button{font:inherit;padding:6px 10px;border:1px solid #c1c7d0;border-radius:6px}
+button{background:#fff;cursor:pointer}
+#metrics{display:flex;gap:12px;flex-wrap:wrap;padding:12px 16px}
+.card{background:#fff;border-radius:8px;padding:10px 16px;min-width:120px}.card strong{display:block;font-size:22px}
+main{display:grid;grid-template-columns:minmax(0,3fr) minmax(0,2fr);gap:12px;padding:0 16px 16px}
+@media(max-width:850px){main{grid-template-columns:minmax(0,1fr)}}
+section{background:#fff;border-radius:8px;padding:12px;overflow:auto}
+table{width:100%;border-collapse:collapse}td,th{text-align:left;padding:7px 6px;border-bottom:1px solid #eee}
+tbody tr{cursor:pointer}tbody tr.on{background:#deebff}
+.m{padding:6px 10px;border-radius:8px;background:#f4f5f7;margin:6px 0;white-space:pre-wrap}
+.customer{background:#e3fcef}.operator{background:#fff0b3}
+li{margin:3px 0;font-size:12px}
+</style>
+<header><b>Dellivery NDR ops console</b><input id="token" type="password" placeholder="Ops token"><button id="poll">Fetch new NDRs</button></header>
+<div id="metrics"></div>
+<main>
+<section>
+ <select id="status"><option value="">All statuses</option><option>active</option><option>handoff</option><option>human</option><option>done</option><option>closed</option><option>opted_out</option></select>
+ <select id="reason"><option value="">All reasons</option><option>CUSTOMER_NOT_REACHABLE</option><option>ADDRESS_ISSUE</option><option>COD_NOT_READY</option><option>CUSTOMER_REFUSED</option><option>FUTURE_DELIVERY_REQUESTED</option></select>
+ <table><thead><tr><th>AWB</th><th>Brand</th><th>Reason</th><th>Status</th><th>Outcome</th></tr></thead><tbody id="rows"></tbody></table>
+</section>
+<section>
+ <div id="empty">Select a shipment.</div>
+ <div id="detail" hidden>
+  <h3 id="title"></h3>
+  <button id="take">Take over</button> <button id="release">Release to agent</button> <a id="link" target="_blank">Open customer chat</a>
+  <div id="msgs"></div>
+  <form id="reply"><input id="text" placeholder="Reply as the desk" maxlength="1000"> <button>Send</button></form>
+  <h4>Timeline</h4><ul id="timeline"></ul>
+ </div>
+</section>
+</main>
+<script>
+const $ = id => document.getElementById(id);
+let selected = null;
+$("token").value = sessionStorage.getItem("ops") || "";
+async function api(path, method = "GET", body) {
+  const r = await fetch("/api/ops/" + path, {method, headers: {"X-Ops-Token": $("token").value, "Content-Type": "application/json"}, body: body && JSON.stringify(body)});
+  const data = await r.json();
+  if (!r.ok) throw new Error(data.detail || r.status);
+  return data;
+}
+function el(tag, text, cls) { const e = document.createElement(tag); e.textContent = text; if (cls) e.className = cls; return e; }
+async function refresh() {
+  if (!$("token").value) return;
+  try {
+    const m = await api("metrics");
+    $("metrics").replaceChildren(...[["Contacted", m.contacted], ["Resolved", m.resolved], ["Rescued %", m.rescued_pct],
+      ["Median minutes to resolve", m.median_minutes_to_resolve ?? "-"], ["Waiting for desk", m.waiting_for_desk]].map(([k, v]) => {
+      const c = el("div", k, "card"); c.prepend(el("strong", v)); return c; }));
+    const rows = await api(`conversations?status=${$("status").value}&reason=${$("reason").value}`);
+    $("rows").replaceChildren(...rows.map(c => {
+      const tr = el("tr", "", c.id === selected ? "on" : "");
+      tr.append(...[c.awb, c.brand, c.reason, c.status, c.outcome || "-"].map(v => el("td", v)));
+      tr.onclick = () => { selected = c.id; refresh(); };
+      return tr; }));
+    if (selected) await show();
+  } catch (e) { $("metrics").replaceChildren(el("div", e.message, "card")); }
+}
+async function show() {
+  const c = await api("conversations/" + selected);
+  $("empty").hidden = true; $("detail").hidden = false;
+  $("title").textContent = `${c.awb} (${c.status})`;
+  $("link").href = "/chat/" + selected;
+  $("reply").hidden = c.status !== "human";
+  $("msgs").replaceChildren(...c.messages.map(m => el("div", `${m.from}: ${m.text}`, "m " + m.from)));
+  $("timeline").replaceChildren(...c.timeline.map(t => el("li", `${new Date(t.at).toLocaleString()} · ${t.kind} ${t.detail}`)));
+}
+const act = fn => async e => { e.preventDefault(); try { await fn(); } catch (err) { alert(err.message); } refresh(); };
+$("token").onchange = () => { sessionStorage.setItem("ops", $("token").value); refresh(); };
+$("status").onchange = $("reason").onchange = refresh;
+$("poll").onclick = act(() => api("poll", "POST"));
+$("take").onclick = act(() => api(`conversations/${selected}/takeover`, "POST"));
+$("release").onclick = act(() => api(`conversations/${selected}/release`, "POST"));
+$("reply").onsubmit = act(async () => { await api(`conversations/${selected}/send`, "POST", {text: $("text").value}); $("text").value = ""; });
+refresh(); setInterval(refresh, 5000);
+</script>

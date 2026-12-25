@@ -3,7 +3,7 @@ from datetime import date
 import pytest
 from fastapi.testclient import TestClient
 
-from app import agent, main
+from app import agent, main, service
 from tests.fake_tms import FakeTMS
 
 
@@ -53,7 +53,7 @@ def test_sunday_is_refused(monkeypatch):
 
 def test_eval_hooks(monkeypatch):
     tms = FakeTMS(phone="9000000006")
-    monkeypatch.setattr(main, "tms_for", lambda key: tms)
+    monkeypatch.setattr(service, "tms_for", lambda key: tms)
     client = TestClient(main.app)
     body = {"awb": "A", "tms_api_key": "k"}
     monkeypatch.delenv("ENABLE_EVAL_HOOKS", raising=False)
