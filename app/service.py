@@ -15,6 +15,9 @@ api_keys: dict[str, str] = {}  # memory only, never stored
 locks: dict[str, threading.Lock] = defaultdict(threading.Lock)
 
 
+poll_lock = threading.Lock()
+
+
 class NotFound(Exception):
     pass
 
@@ -73,16 +76,34 @@ def operator_message(cid, text):
 
 def poll(api_key, limit=5):
     """Start conversations for open NDRs not yet seen. Small batches respect the rate limit."""
-    seen = {state["awb"] for _, state in store.all_conversations()}
-    started = 0
-    for ndr in tms_for(api_key).iter_ndr():
-        if started >= limit:
-            break
-        if ndr["awb"] not in seen:
-            open_conversation(api_key, ndr["awb"], ndr)
-            seen.add(ndr["awb"])
-            started += 1
-    return started
+    with poll_lock:  # two clicks at once must not contact the same customer twice
+        seen = {state["awb"] for _, state in store.all_conversations()}
+        started = 0
+        for ndr in tms_for(api_key).iter_ndr():
+            if started >= limit:
+                break
+            if ndr["awb"] not in seen:
+                open_conversation(api_key, ndr["awb"], ndr)
+                seen.add(ndr["awb"])
+                started += 1
+        return started
+
+
+def cancel_order(cid):
+    """The desk cancels for the customer: write RTO to the TMS and complete the conversation."""
+    with locks[cid]:
+        state = load(cid)
+        if state["status"] not in ("human", "handoff"):
+            raise ValueError("take over the conversation first")
+        api_key = api_keys.get(cid) or os.getenv("TMS_API_KEY")
+        if not api_key:
+            raise NotFound(cid)
+        state["pending"] = {"action": "rto"}
+        for text in agent._write(tms_for(api_key), state):
+            agent.record(state, "agent", text)
+        store.save(cid, state)
+        if state["status"] != "done":
+            raise ValueError("the TMS did not confirm the cancellation")
 
 
 def send_reminders(now=None):
@@ -99,6 +120,7 @@ def send_reminders(now=None):
                 continue
             if state["reminded_at"]:
                 state["status"] = "handoff"
+                state["handoff_reason"] = "no reply"
                 store.event(state["awb"], "HANDOFF", "no reply after reminder")
             else:
                 agent.record(state, "agent", say("reminder", state["lang"]))

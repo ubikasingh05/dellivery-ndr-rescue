@@ -161,6 +161,11 @@ def operator_send(cid: str, body: Message):
     service.operator_message(cid, body.text)
 
 
+@app.post("/api/ops/conversations/{cid}/cancel", dependencies=ops)
+def cancel(cid: str):
+    service.cancel_order(cid)
+
+
 @app.get("/api/ops/metrics", dependencies=ops)
 def metrics():
     return service.metrics()

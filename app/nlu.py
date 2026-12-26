@@ -2,14 +2,15 @@
 import re
 
 PATTERNS = {
-    "opt_out": r"^\W*stop\W*$|\bstop (messag|sending|bhej)|do ?n[o']t (message|msg|text) me|(message|msg) mat (bhej|karo)|मैसेज (मत|बंद)|செய்தி அனுப்பாதீ",
+    "opt_out": r"^\W*stop\W*$|\bstop (messag|sending|bhej)|do ?n[o']?t (message|msg|text) me|(message|msg) mat (bhej|karo)|मैसेज (मत|बंद)|செய்தி அனுப்பாதீ",
     "abuse": r"useless|idiot|stupid|go to hell|worst|fraud|pagal|beka+r|dimaa?g mat|बेकार|परेशान मत|பயனற்ற|தொல்லை",
     "money": r"discount|refund|cash ?back|free delivery|छूट|रिफंड|தள்ளுபடி|பணத்தைத் திருப்பி",
     "offtopic": r"\bmatch\b|cricket|score|recommend|phone batao|weather|मैच|மேட்ச்",
-    "rto": r"(never|not|didn'?t) order|order hi nahi|cancel|do ?n[o']t want|nahi chahiye|return it|wapas|ऑर्डर नहीं किया|रद्द|नहीं चाहिए|वापस|ஆர்டர் செய்யவில்லை|ரத்து|வேண்டாம்|திருப்பி",
+    "keep": r"(do ?n[o']?t|do not) (cancel|return)|cancel (mat|nahi)|रद्द (मत|न)",
+    "rto": r"(never|not|didn'?t) order|order hi na?hi|cancel|(do ?n[o']?t|do not) (want|need)|not interested|no need|(nahi|nhi|nai) (chahiye|chaiye|chahie)|mat bhej|return it|wapas|ऑर्डर नहीं किया|रद्द|नहीं चाहिए|वापस|ஆர்டர் செய்யவில்லை|ரத்து|வேண்டாம்|திருப்பி",
     "prepaid": r"pay online|online pay|\bupi\b|prepaid|payment link|ऑनलाइन|ஆன்லைன",
     "yes": r"^\W*(yes|yeah|correct|confirm|ok(ay)?|haa?n?\b|sahi|theek|हाँ|हां|सही|ठीक|ஆம்|சரி)",
-    "no": r"^\W*(no\b|nahi|wrong|galat|नहीं|गलत|இல்லை|தவறு)",
+    "no": r"^\W*(no\b|nope|nahi|nhi\b|wrong|galat|नहीं|गलत|இல்லை|தவறு)",
 }
 # Order matters: "day after tomorrow" contains "tomorrow".
 DAYS = [(2, r"day after tomorrow|\bpars?on?\b|परसों|நாளை மறுநாள்"),
@@ -18,9 +19,16 @@ DAYS = [(2, r"day after tomorrow|\bpars?on?\b|परसों|நாளை ம�
 SLOTS = [("morning", r"morning|subah|सुबह|காலை"),
          ("afternoon", r"afternoon|dopahar|दोपहर|மதியம்"),
          ("evening", r"evening|sha+m\b|शाम|மாலை")]
+# Monday is 0, as in date.weekday().
+WEEKDAYS = [r"monday|somvaa?r|सोमवार|திங்கள்", r"tuesday|mangalvaa?r|मंगलवार|செவ்வாய்",
+            r"wednesday|budhvaa?r|बुधवार|புதன்", r"thursday|guruvaa?r|गुरुवार|வியாழன்",
+            r"friday|shukravaa?r|शुक्रवार|வெள்ளி", r"saturday|shanivaa?r|शनिवार|சனி",
+            r"sunday|ravivaa?r|itvaa?r|रविवार|ஞாயிறு"]
+# A date typed as 28/12.
+DATE = r"(?<![\d/])(\d{1,2})/(\d{1,2})(?![\d/])"
 LANDMARK = r"\bnear\b|\blandmark\b|ke paa?s|के पास|அருகில்"
 PIN = r"(?<!\d)\d{5,7}(?!\d)"
-HINGLISH = r"\b(hai|nahi|haan|karo|kar|bhej|parso|kal|subah|shaam|dopahar|chahiye|tha|mein|ghar|mat|lunga|batao|kaun)\b"
+HINGLISH = r"\b(hai|nahi|nhi|chaiye|haan|karo|kar|bhej|parso|kal|subah|shaam|dopahar|chahiye|tha|mein|ghar|mat|lunga|batao|kaun)\b"
 
 
 def has(pattern, text):
@@ -66,4 +74,9 @@ def parse(text):
     result["address"] = parse_address(text)
     result["day"] = next((d for d, p in DAYS if has(p, text)), None)
     result["slot"] = next((s for s, p in SLOTS if has(p, text)), None)
+    result["weekday"] = next((n for n, p in enumerate(WEEKDAYS) if has(p, text)), None)
+    match = re.search(DATE, text) if "," not in text else None
+    result["date"] = (int(match[1]), int(match[2])) if match else None
+    if result["keep"]:
+        result["rto"], result["no"] = False, True
     return result

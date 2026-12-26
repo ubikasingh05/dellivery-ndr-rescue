@@ -1,9 +1,9 @@
-from datetime import datetime, timedelta, timezone
+from datetime import date, datetime, timedelta, timezone
 
 import pytest
 from fastapi.testclient import TestClient
 
-from app import main, service, store
+from app import agent, main, service, store
 from tests.fake_tms import FakeTMS
 
 
@@ -12,6 +12,7 @@ def client(monkeypatch):
     store.db.execute("DELETE FROM conversations")
     store.db.execute("DELETE FROM optouts")
     monkeypatch.setenv("OPS_TOKEN", "secret")
+    monkeypatch.setattr(agent, "today", lambda: date(2026, 12, 28))
     return TestClient(main.app)
 
 

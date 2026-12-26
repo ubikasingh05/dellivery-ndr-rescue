@@ -27,6 +27,35 @@ def record(state, sender, text):
     store.event(state["awb"], f"{sender.upper()}_MESSAGE", mask(text))
 
 
+def open_dates() -> list[date]:
+    days = (today() + timedelta(days=n) for n in range(4))
+    return [d for d in days if allowed_date(d)]
+
+
+def show(day: date) -> str:
+    return day.strftime("%d/%m")
+
+
+def bad_date(state):
+    return [say("bad_date", state["lang"], dates=", ".join(show(d) for d in open_dates()))]
+
+
+def requested_date(found):
+    """The day the customer named, or None."""
+    if found["date"]:
+        day, month = found["date"]
+        try:
+            wanted = date(today().year, month, day)
+            return wanted if wanted >= today() else wanted.replace(year=wanted.year + 1)
+        except ValueError:
+            return None
+    if found["day"] is not None:
+        return today() + timedelta(days=found["day"])
+    if found["weekday"] is not None:
+        return today() + timedelta(days=(found["weekday"] - today().weekday()) % 7)
+    return None
+
+
 def start(tms, awb, ndr=None):
     """Return (state, messages). No messages if the customer has opted out."""
     ndr = ndr or tms.ndr_for(awb)["data"][0]
@@ -61,7 +90,7 @@ def reply(tms, state, text):
 
 
 def _handoff(state, why):
-    state["status"] = "handoff"
+    state["status"], state["handoff_reason"] = "handoff", why
     store.event(state["awb"], "HANDOFF", why)
     return [say("handoff", state["lang"])]
 
@@ -93,31 +122,46 @@ def _decide(tms, state, text):
         return [say("no_promise", lang)]
     if found["offtopic"]:
         return [say("redirect", lang)]
+    address = found["address"]
+    wanted = None if address else requested_date(found)
+    clear = bool(address or wanted or found["slot"] or found["rto"] or found["prepaid"])
     if state["status"] == "handoff":
-        return [say("handoff", lang)]
+        # If we only failed to understand, or the customer was silent, carry on once it is clear.
+        if not (clear and state.get("handoff_reason") in ("unclear", "no reply")):
+            return [say("handoff", lang)]
+        state["status"], state["misses"] = "active", 0
     if state["status"] == "done":
         return _handoff(state, "message after the outcome was saved")
 
-    address = found["address"]
+    pending = state["pending"]
+    # "yes", or repeating the same request ("cancel it"), confirms what we just asked.
+    if pending and not found["no"] and not found["keep"] and not (address or wanted or found["slot"]):
+        other = (found["rto"] and pending["action"] != "rto") or (found["prepaid"] and pending["action"] != "prepaid")
+        repeated = found[pending["action"]] if pending["action"] in ("rto", "prepaid") else False
+        if not other and (found["yes"] or repeated):
+            return _write(tms, state)
+
     if address and (state["reason"] == "ADDRESS_ISSUE" or "pincode" in address):
         return _address(tms, state, address)
     if found["rto"]:
         return _ask(state, {"action": "rto"}, "confirm_rto")
     if found["prepaid"]:
         return _ask(state, {"action": "prepaid"}, "confirm_prepaid")
-    if found["day"] is not None or found["slot"]:
-        return _slot(state, found)
-    if state["pending"] and found["yes"] and not found["no"]:
-        return _write(tms, state)
-    if state["pending"] and found["no"]:
-        state["pending"], state["partial"] = None, {}
-        return [say(f"open_{state['reason']}", lang, name="", brand="", amount="")
-                if state["reason"] == "ADDRESS_ISSUE" else say("ask_day_slot", lang)]
+    if wanted or found["slot"]:
+        return _slot(state, wanted, found["slot"])
+    if found["no"] or found["keep"]:
+        if pending or found["keep"]:
+            state["pending"], state["partial"], state["misses"] = None, {}, 0
+            return [say("need_address" if state["reason"] == "ADDRESS_ISSUE" else "ask_day_slot", lang)]
+        # A bare "no" to our first question: ask directly whether to cancel.
+        return _ask(state, {"action": "rto"}, "confirm_rto")
 
     state["misses"] += 1
-    if state["misses"] >= 2:
-        return _handoff(state, "could not understand the customer")
-    return [say("need_address" if state["reason"] == "ADDRESS_ISSUE" else "ask_day_slot", lang)]
+    if state["misses"] >= 3:
+        return _handoff(state, "unclear")
+    if state["reason"] == "ADDRESS_ISSUE":
+        return [say("need_address", lang)]
+    return [say("help", lang, date=show(open_dates()[0]))]
 
 
 def _ask(state, pending, key, **values):
@@ -125,20 +169,21 @@ def _ask(state, pending, key, **values):
     return [say(key, state["lang"], **values)]
 
 
-def _slot(state, found):
+def _slot(state, wanted, slot):
     partial = state["partial"]
-    if found["day"] is not None:
-        partial["date"] = (today() + timedelta(days=found["day"])).isoformat()
-    if found["slot"]:
-        partial["slot"] = found["slot"]
+    state["misses"], state["pending"] = 0, None
+    if slot:
+        partial["slot"] = slot
+    if wanted:
+        partial["date"] = wanted.isoformat()
     if "date" in partial and not allowed_date(date.fromisoformat(partial["date"])):
         del partial["date"]
-        state["pending"] = None
-        return [say("bad_date", state["lang"])]
-    if "date" not in partial or "slot" not in partial:
-        state["pending"] = None
+        return bad_date(state)
+    if "date" not in partial:
         return [say("ask_day_slot", state["lang"])]
-    shown = date.fromisoformat(partial["date"]).strftime("%d/%m")
+    shown = show(date.fromisoformat(partial["date"]))
+    if "slot" not in partial:
+        return [say("ask_slot", state["lang"], date=shown)]
     return _ask(state, {"action": "reattempt", **partial}, "confirm_reattempt",
                 date=shown, slot=SLOT_NAMES[state["lang"]][partial["slot"]])
 
@@ -172,7 +217,7 @@ def _write(tms, state):
     action = pending["action"]
     if action == "reattempt" and not allowed_date(date.fromisoformat(pending["date"])):
         state["pending"], state["partial"] = None, {}
-        return [say("bad_date", state["lang"])]
+        return bad_date(state)
     if action == "reattempt" and not store.claim(ndr_id):
         return _handoff(state, "a re-attempt is already booked for this NDR")
     try:
