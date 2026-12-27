@@ -57,3 +57,20 @@ The RTO definition is my assumption and must be confirmed with Ritu.
 - After an address correction, should a re-attempt also be booked?
 - Are there quiet hours that override the 30-minute target?
 - The opt-out endpoint is per shipment. Should we also block the phone number? (I would.)
+
+## Scoping trade-offs
+| Choice | Why | Cost |
+|---|---|---|
+| Rules instead of an LLM | Predictable, free, no data leaves | Unfamiliar wording goes to the desk |
+| Web chat instead of WhatsApp | No business account needed in 5 days | No real delivery of messages |
+| SQLite | Simple to run | Lost on restart on a free host |
+| Polling only | The webhook drops events | Slower pickup; small batches due to the rate limit |
+
+## Week 1 of a real rollout (one or two brands)
+- Wrong or duplicate write-backs: target zero; check a daily sample by hand.
+- Reply rate, and share resolved without the desk.
+- Messages the agent did not understand: add the common ones.
+- Re-attempts actually delivered (needs delivery status from the TMS).
+- Opt-outs and abuse closes.
+- TMS failures and time spent in "saving".
+- Cost per rescue: ₹0 LLM here; measure WhatsApp fees and desk time.
