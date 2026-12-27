@@ -17,13 +17,18 @@ log = logging.getLogger("ndr")
 
 
 async def background():
+    """Every 20 seconds retry unsaved writes and send reminders; poll less often."""
+    ticks = 0
     while True:
-        await asyncio.sleep(float(os.getenv("POLL_SECONDS", "120")))
+        await asyncio.sleep(20)
+        ticks += 1
         try:
-            key = os.getenv("TMS_API_KEY")
-            if key and os.getenv("AUTO_POLL", "").lower() == "true":
-                await asyncio.to_thread(service.poll, key)
+            await asyncio.to_thread(service.retry_writes)
             await asyncio.to_thread(service.send_reminders)
+            key = os.getenv("TMS_API_KEY")
+            every = max(1, int(float(os.getenv("POLL_SECONDS", "120")) // 20))
+            if key and os.getenv("AUTO_POLL", "").lower() == "true" and ticks % every == 0:
+                await asyncio.to_thread(service.poll, key)
         except Exception as exc:  # keep the loop alive; log the type only, no PII
             log.warning("background job failed: %s", type(exc).__name__)
 

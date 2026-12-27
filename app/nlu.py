@@ -13,12 +13,12 @@ PATTERNS = {
     "no": r"^\W*(no\b|nope|nahi|nhi\b|wrong|galat|नहीं|गलत|இல்லை|தவறு)",
 }
 # Order matters: "day after tomorrow" contains "tomorrow".
-DAYS = [(2, r"day after tomorrow|\bpars?on?\b|परसों|நாளை மறுநாள்"),
-        (1, r"tomorrow|\bkal\b|कल|நாளை"),
+DAYS = [(2, r"day after tomorrow|\b(pars?on?|prso|parsu)\b|परसों|நாளை மறுநாள்"),
+        (1, r"tomorrow|\b(kal|kl)\b|कल|நாளை"),
         (0, r"\btoday\b|\baaj\b|आज|இன்று")]
-SLOTS = [("morning", r"morning|subah|सुबह|காலை"),
-         ("afternoon", r"afternoon|dopahar|दोपहर|மதியம்"),
-         ("evening", r"evening|sha+m\b|शाम|மாலை")]
+SLOTS = [("morning", r"morning|subah?a?\b|सुबह|காலை"),
+         ("afternoon", r"afternoon|dopah[ae]r|दोपहर|மதியம்"),
+         ("evening", r"evening|sh(a+|ya)m\b|शाम|மாலை")]
 # Monday is 0, as in date.weekday().
 WEEKDAYS = [r"monday|somvaa?r|सोमवार|திங்கள்", r"tuesday|mangalvaa?r|मंगलवार|செவ்வாய்",
             r"wednesday|budhvaa?r|बुधवार|புதன்", r"thursday|guruvaa?r|गुरुवार|வியாழன்",
@@ -28,7 +28,7 @@ WEEKDAYS = [r"monday|somvaa?r|सोमवार|திங்கள்", r"tuesd
 DATE = r"(?<![\d/])(\d{1,2})/(\d{1,2})(?![\d/])"
 LANDMARK = r"\bnear\b|\blandmark\b|ke paa?s|के पास|அருகில்"
 PIN = r"(?<!\d)\d{5,7}(?!\d)"
-HINGLISH = r"\b(hai|nahi|nhi|chaiye|haan|karo|kar|bhej|parso|kal|subah|shaam|dopahar|chahiye|tha|mein|ghar|mat|lunga|batao|kaun)\b"
+HINGLISH = r"\b(prso|sham|hai|nahi|nhi|chaiye|haan|karo|kar|bhej|parso|kal|subah|shaam|dopahar|chahiye|tha|mein|ghar|mat|lunga|batao|kaun)\b"
 
 
 def has(pattern, text):

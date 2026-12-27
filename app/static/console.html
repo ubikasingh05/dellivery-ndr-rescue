@@ -23,7 +23,7 @@ li{margin:3px 0;font-size:12px}
 <div id="metrics"></div>
 <main>
 <section>
- <select id="status"><option value="">All statuses</option><option>active</option><option>handoff</option><option>human</option><option value="done">completed</option><option>closed</option><option>opted_out</option></select>
+ <select id="status"><option value="">All statuses</option><option>active</option><option>saving</option><option>handoff</option><option>human</option><option value="done">completed</option><option>closed</option><option>opted_out</option></select>
  <select id="reason"><option value="">All reasons</option><option>CUSTOMER_NOT_REACHABLE</option><option>ADDRESS_ISSUE</option><option>COD_NOT_READY</option><option>CUSTOMER_REFUSED</option><option>FUTURE_DELIVERY_REQUESTED</option></select>
  <table><thead><tr><th>AWB</th><th>Brand</th><th>Reason</th><th>Status</th><th>Outcome</th></tr></thead><tbody id="rows"></tbody></table>
 </section>
@@ -73,7 +73,7 @@ async function show() {
   $("title").textContent = `${c.awb} (${label(c.status)})`;
   $("link").href = "/chat/" + selected;
   $("reply").hidden = c.status !== "human";
-  $("cancel").hidden = !["human", "handoff"].includes(c.status);
+  $("cancel").hidden = !["human", "handoff", "saving"].includes(c.status);
   $("msgs").replaceChildren(...c.messages.map(m => el("div", `${m.from}: ${m.text}`, "m " + m.from)));
   $("timeline").replaceChildren(...c.timeline.map(t => el("li", `${new Date(t.at).toLocaleString()} · ${t.kind} ${t.detail}`)));
 }

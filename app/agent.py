@@ -9,6 +9,9 @@ from app.tms import TMSError, TMSRejected
 IST = timezone(timedelta(hours=5, minutes=30))
 
 
+MAX_TRIES = 10
+
+
 def today() -> date:
     return datetime.now(IST).date()
 
@@ -130,6 +133,8 @@ def _decide(tms, state, text):
         if not (clear and state.get("handoff_reason") in ("unclear", "no reply")):
             return [say("handoff", lang)]
         state["status"], state["misses"] = "active", 0
+    if state["status"] == "saving":
+        return [say("saving", lang)]
     if state["status"] == "done":
         return _handoff(state, "message after the outcome was saved")
 
@@ -180,7 +185,8 @@ def _slot(state, wanted, slot):
         del partial["date"]
         return bad_date(state)
     if "date" not in partial:
-        return [say("ask_day_slot", state["lang"])]
+        return [say("ask_day", state["lang"], slot=SLOT_NAMES[state["lang"]][partial["slot"]],
+                    dates=", ".join(show(d) for d in open_dates()))]
     shown = show(date.fromisoformat(partial["date"]))
     if "slot" not in partial:
         return [say("ask_slot", state["lang"], date=shown)]
@@ -213,13 +219,39 @@ def _address(tms, state, new):
 
 
 def _write(tms, state):
+    pending = state["pending"]
+    if pending["action"] == "reattempt":
+        if not allowed_date(date.fromisoformat(pending["date"])):
+            state["pending"], state["partial"] = None, {}
+            return bad_date(state)
+        if not store.claim(state["ndr_id"]):
+            return _handoff(state, "a re-attempt is already booked for this NDR")
+    state["tries"] = 0
+    return save_outcome(tms, state)
+
+
+def _applied(tms, state) -> bool:
+    """Did the write happen even though we got no answer? Ask the shipment."""
+    pending = state["pending"]
+    try:
+        shipment = tms.shipment(state["awb"])
+    except (TMSError, TMSRejected):
+        return False
+    action = pending["action"]
+    if action == "reattempt":
+        return pending["date"] in str(shipment.get("next_attempt"))
+    if action == "address_update":
+        current = shipment.get("address") or {}
+        return all(current.get(k) == pending["address"][k] for k in ("line1", "pincode"))
+    if action == "prepaid":
+        return str(shipment.get("payment_mode")).lower() == "prepaid"
+    return "RTO" in str(shipment.get("status")).upper()
+
+
+def save_outcome(tms, state):
+    """Send the confirmed outcome. Safe to repeat: the Idempotency-Key stays the same."""
     pending, awb, ndr_id = state["pending"], state["awb"], state["ndr_id"]
     action = pending["action"]
-    if action == "reattempt" and not allowed_date(date.fromisoformat(pending["date"])):
-        state["pending"], state["partial"] = None, {}
-        return bad_date(state)
-    if action == "reattempt" and not store.claim(ndr_id):
-        return _handoff(state, "a re-attempt is already booked for this NDR")
     try:
         if action == "reattempt":
             tms.reattempt(awb, ndr_id, pending["date"], pending["slot"], "confirmed on chat")
@@ -231,10 +263,16 @@ def _write(tms, state):
             tms.rto(awb, ndr_id, "customer confirmed on chat")
     except TMSRejected as exc:
         store.release(ndr_id)
-        return _handoff(state, f"TMS rejected {action}: {exc.status}")
-    except TMSError:
-        # Outcome unknown, so keep the claim and never tell the customer it worked.
-        return _handoff(state, f"TMS unreachable during {action}; check the shipment")
+        return _handoff(state, f"TMS rejected {action}: {exc.status} {mask(str(exc.detail))}")
+    except TMSError as exc:
+        if not _applied(tms, state):
+            # Never say "done" without proof. Keep the request and try again later.
+            state["tries"] += 1
+            store.event(awb, "WRITE_FAILED", mask(str(exc)))
+            if state["tries"] >= MAX_TRIES:
+                return _handoff(state, f"TMS unreachable during {action}; check the shipment")
+            state["status"] = "saving"
+            return [say("saving", state["lang"])]
     state["status"], state["pending"] = "done", None
     state["outcome"], state["resolved_at"] = action, now()
     store.event(awb, "OUTCOME_SAVED", action)

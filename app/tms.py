@@ -51,7 +51,7 @@ class TMSClient:
     """Create one per API key (see get_client), so the limiter sees every call."""
 
     def __init__(self, base_url, api_key, limiter=None, transport=None,
-                 sleep=time.sleep, attempts=5):
+                 sleep=time.sleep, attempts=7):
         self.http = httpx.Client(base_url=base_url, timeout=10, transport=transport,
                                  headers={"Authorization": f"Bearer {api_key}"})
         self.limiter = limiter or RateLimiter()
@@ -60,7 +60,7 @@ class TMSClient:
     def _request(self, method, path, **kwargs):
         for attempt in range(self.attempts):
             self.limiter.wait()
-            delay = 2 ** attempt * 0.5 + random.random()
+            delay = min(2 ** attempt * 0.5, 8) + random.random()
             try:
                 response = self.http.request(method, path, **kwargs)
                 if response.status_code == 429:
@@ -69,7 +69,7 @@ class TMSClient:
                     if response.is_error:
                         raise TMSRejected(response.status_code, response.text[:200])
                     return response.json()
-                error = f"HTTP {response.status_code}"
+                error = f"HTTP {response.status_code} {response.text[:120]}"
             except httpx.TransportError as exc:
                 error = type(exc).__name__
             if attempt < self.attempts - 1:

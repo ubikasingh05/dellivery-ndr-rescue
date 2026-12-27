@@ -89,11 +89,28 @@ def poll(api_key, limit=5):
         return started
 
 
+def retry_writes():
+    """Finish confirmed outcomes that the TMS did not acknowledge."""
+    for cid, saved in store.all_conversations():
+        if saved["status"] != "saving":
+            continue
+        with locks[cid]:
+            state = load(cid)
+            api_key = api_keys.get(cid) or os.getenv("TMS_API_KEY")
+            if state["status"] != "saving" or not api_key:
+                continue
+            texts = agent.save_outcome(tms_for(api_key), state)
+            if state["status"] != "saving":
+                for text in texts:
+                    agent.record(state, "agent", text)
+            store.save(cid, state)
+
+
 def cancel_order(cid):
     """The desk cancels for the customer: write RTO to the TMS and complete the conversation."""
     with locks[cid]:
         state = load(cid)
-        if state["status"] not in ("human", "handoff"):
+        if state["status"] not in ("human", "handoff", "saving"):
             raise ValueError("take over the conversation first")
         api_key = api_keys.get(cid) or os.getenv("TMS_API_KEY")
         if not api_key:
@@ -102,8 +119,10 @@ def cancel_order(cid):
         for text in agent._write(tms_for(api_key), state):
             agent.record(state, "agent", text)
         store.save(cid, state)
+        if state["status"] == "saving":
+            raise ValueError("TMS is not answering. The cancellation is queued and will retry by itself.")
         if state["status"] != "done":
-            raise ValueError("the TMS did not confirm the cancellation")
+            raise ValueError("the TMS refused the cancellation; see the timeline")
 
 
 def send_reminders(now=None):

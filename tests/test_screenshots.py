@@ -5,6 +5,7 @@ from datetime import date
 import pytest
 
 from app import agent, service, store
+from app.tms import TMSError
 from tests.fake_tms import FakeTMS
 
 
@@ -76,3 +77,35 @@ def test_desk_can_cancel(monkeypatch):
     service.take_over(cid, True)
     service.cancel_order(cid)
     assert tms.writes == [("rto",)] and service.load(cid)["status"] == "done"
+
+
+def test_short_spellings():
+    tms = FakeTMS(phone="9400000007")
+    _, replies = chat(tms, "sham", "prso shaam", "ha")
+    assert "28/12" in replies[0]
+    assert tms.writes == [("reattempt", "2026-12-28", "evening")]
+
+
+def down(*args, **kwargs):
+    raise TMSError("HTTP 500")
+
+
+def test_failed_write_is_retried_and_completed(monkeypatch):
+    tms = FakeTMS(phone="9400000008")
+    monkeypatch.setattr(service, "tms_for", lambda key: tms)
+    cid, _ = service.open_conversation("k", "A")
+    working, tms.rto = tms.rto, down
+    service.customer_message(cid, "cancel")
+    reply = service.customer_message(cid, "yes")
+    assert service.load(cid)["status"] == "saving" and "still saving" in reply[0]
+    tms.rto = working
+    service.retry_writes()
+    assert service.load(cid)["status"] == "done" and tms.writes == [("rto",)]
+
+
+def test_lost_response_is_detected_from_the_shipment():
+    tms = FakeTMS(phone="9400000009")
+    tms.rto = down
+    tms.shipment = lambda awb: {"status": "RTO", "opted_out": False}
+    state, _ = chat(tms, "cancel", "yes")
+    assert state["status"] == "done" and state["outcome"] == "rto"
